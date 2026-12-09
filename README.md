@@ -121,5 +121,5 @@ This setup stands directly on the research and code of two open-source projects:
 2. **[AndriiShramko/shramko-goggles-link](https://github.com/AndriiShramko/shramko-goggles-link)** (AGPL-3.0)
    - Pioneered low-latency PC desktop/FPV-sim H.264 streaming over USB to DJI Goggles, the `[u32 LE len][Annex-B AU]` TCP `5572` framing convention (`n3h264live` / `eyepiece-pc`), release-fork UI handoff insight, and low-latency NVENC/FFmpeg streaming tuning inspiration
 
-   
-   Built with assistance from Google Antigravity (Gemini 4)
+
+Built with assistance from Google Antigravity (Gemini 4)
