@@ -14,6 +14,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
+from n3_stream import clean_sub_env
+
 BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 if not (BASE_DIR / "tools").exists() and (BASE_DIR.parent / "tools").exists():
     BASE_DIR = BASE_DIR.parent
@@ -84,8 +86,8 @@ def probe_goggles(host: str = GOGGLES_HOST) -> dict:
     try:
         r = subprocess.run(
             [PY32_EXE, "-c", probe_py],
-            capture_output=True, text=True, timeout=3.0, check=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3.0, check=False,
+            env=clean_sub_env(True), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if r.returncode == 0 and r.stdout.strip():
             import json
@@ -157,6 +159,7 @@ class N3GuiApp:
         self.closing = False
         self.ui_q: queue.Queue[tuple[str, object]] = queue.Queue()
         self._stop_probe = threading.Event()
+        self._probe_lock = threading.Lock()
         self._goggles_ready = False
 
         self.aspect_var = tk.StringVar(value="1080p")
@@ -262,7 +265,10 @@ class N3GuiApp:
     def _probe_loop(self) -> None:
         while not self._stop_probe.is_set():
             if self.proc is None:
-                info = probe_goggles()
+                with self._probe_lock:
+                    if self.proc is not None:
+                        continue
+                    info = probe_goggles()
                 self.ui_q.put(("probe", info))
             self._stop_probe.wait(2.5)
 
@@ -324,16 +330,21 @@ class N3GuiApp:
         self._append_log("> " + " ".join(cmd))
 
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=flags,
-        )
+        env = clean_sub_env(True)
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        with self._probe_lock:
+            self.proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                creationflags=flags,
+            )
         threading.Thread(target=self._read_stream, args=(self.proc,), daemon=True).start()
 
     def _read_stream(self, proc: subprocess.Popen[str]) -> None:
@@ -426,10 +437,10 @@ class N3GuiApp:
 def self_test() -> int:
     assert build_stream_args("1080p", False)[-2:] == ["--aspect", "1080p"]
     assert build_stream_args("16:9", True)[-3:] == ["--aspect", "16:9", "--no-battery"]
+    info = probe_goggles()
     root = tk.Tk()
     root.withdraw()
     app = N3GuiApp(root)
-    info = probe_goggles()
     app._apply_probe(info)
     app._stop_probe.set()
     root.destroy()

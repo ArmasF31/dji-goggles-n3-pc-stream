@@ -39,6 +39,19 @@ _SIZE_RE = re.compile(r"^SGLAU\s+\d+\s+(\d+)\s*$")
 _NO_WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+def clean_sub_env(for_py32: bool = True) -> dict[str, str]:
+    """Strip PyInstaller _MEI / Python env vars before launching child processes."""
+    env = os.environ.copy()
+    for k in list(env):
+        if k.startswith(("_PYI_", "_MEIPASS")):
+            env.pop(k, None)
+        elif for_py32 and k in ("PYTHONHOME", "PYTHONPATH", "TCL_LIBRARY", "TK_LIBRARY"):
+            env.pop(k, None)
+    if "PATH" in env:
+        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if "_MEI" not in p)
+    return env
+
+
 def find_ffmpeg(explicit: str | None) -> str:
     if explicit:
         return explicit
@@ -132,7 +145,8 @@ def win_rce_cmd(cmd_str: str, wait_s: float = 1.5) -> str:
     )
     r = subprocess.run(
         [PY32_EXE, "-c", script],
-        capture_output=True, text=True, check=False, creationflags=_NO_WIN,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        timeout=6.0, check=False, env=clean_sub_env(True), creationflags=_NO_WIN,
     )
     if r.returncode != 0:
         raise RuntimeError(f"Windows RCE failed: {r.stderr.strip() or r.stdout.strip()}")
@@ -175,9 +189,11 @@ def start_battery_poller(interval_s: float = 2.0):
     )
     return subprocess.Popen(
         [PY32_EXE, "-u", "-c", script],
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
+        env=clean_sub_env(True),
         creationflags=_NO_WIN,
     )
 
@@ -323,7 +339,8 @@ def start_capture(args: argparse.Namespace, ff: str, remaining: float):
     for g in grabbers:
         cmd = build_ffmpeg_cmd(args, ff, g, remaining)
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=_NO_WIN,
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=clean_sub_env(False), creationflags=_NO_WIN,
         )
         assert proc.stdout is not None and proc.stderr is not None
 
@@ -385,6 +402,12 @@ def read_soc_temp_c(host: str, port: int = 5573, timeout_s: float = 0.5) -> int 
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+            except Exception:
+                pass
     stop_requested = threading.Event()
     if hasattr(signal, "SIGBREAK"):
         def _sigbreak(_sig, _frame) -> None:
